@@ -1,0 +1,77 @@
+trigger: none
+
+pr:
+  autoCancel: true
+  branches:
+    include:
+      - main
+
+schedules:
+  - cron: '0 7 * * *'
+    displayName: Nightly regression
+    branches:
+      include:
+        - main
+    always: true
+
+parameters:
+  - name: manualSuite
+    displayName: Test suite for manual runs
+    type: string
+    default: smoke
+    values:
+      - smoke
+      - regression
+
+pool:
+  vmImage: ubuntu-24.04
+
+steps:
+  - task: UseNode@1
+    displayName: Use Node.js 24
+    inputs:
+      version: '24.x'
+
+  - script: npm ci
+    displayName: Install locked dependencies
+
+  - script: npx playwright install --with-deps chromium
+    displayName: Install Chromium and OS dependencies
+
+  - bash: |
+      if [[ "$BUILD_REASON" == Schedule || ( "$BUILD_REASON" == Manual && "$MANUAL_SUITE" == regression ) ]]; then
+        npm test
+      else
+        npm run test:smoke
+      fi
+    displayName: Run Playwright suite
+    env:
+      CI: 'true'
+      BUILD_REASON: $(Build.Reason)
+      MANUAL_SUITE: ${{ parameters.manualSuite }}
+
+  - task: PublishTestResults@2
+    displayName: Publish JUnit results to the Tests tab
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: test-results/junit.xml
+      failTaskOnMissingResultsFile: false
+
+  - bash: |
+      set -eu
+      mkdir -p "$ARTIFACT_DIR"
+      for directory in playwright-report test-results; do
+        if [[ -d "$directory" ]]; then
+          cp -R "$directory" "$ARTIFACT_DIR/"
+        fi
+      done
+    displayName: Collect HTML report and failure diagnostics
+    condition: succeededOrFailed()
+    env:
+      ARTIFACT_DIR: $(Build.ArtifactStagingDirectory)/playwright
+
+  - publish: $(Build.ArtifactStagingDirectory)/playwright
+    artifact: playwright
+    displayName: Publish downloadable Playwright artifact
+    condition: succeededOrFailed()

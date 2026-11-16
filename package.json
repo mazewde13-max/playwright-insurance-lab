@@ -1,0 +1,15 @@
+{
+  "name": "playwright-insurance-lab",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "bddgen && playwright test",
+    "test:smoke": "npm run test -- --grep @smoke",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "playwright-bdd": "9.2.1"
+  }
+}

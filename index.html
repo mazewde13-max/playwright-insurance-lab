@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auto insurance quote</title>
+  <style>
+    :root { font-family: "DM Sans", system-ui, sans-serif; color: #182c32; background: #eaf1ef; }
+    body { margin: 0; padding: clamp(1rem, 6vw, 5rem) 1rem; }
+    main { max-width: 34rem; margin: auto; padding: clamp(1.25rem, 5vw, 2.75rem); background: #fff; border: 1px solid #cadbd5; border-radius: 1rem; }
+    h1 { margin: 0; font-size: clamp(1.75rem, 5vw, 2.5rem); line-height: 1.1; }
+    p { line-height: 1.5; }
+    form { display: grid; gap: .6rem; margin-top: 1.75rem; }
+    label { font-weight: 650; }
+    input, select, button { box-sizing: border-box; width: 100%; font: inherit; padding: .7rem; border: 1px solid #829a94; border-radius: .4rem; }
+    input, select { margin-bottom: .65rem; background: #fff; color: inherit; }
+    button { margin-top: .45rem; background: #0d594e; color: #fff; font-weight: 700; cursor: pointer; }
+    button:hover { background: #09483f; }
+    :focus-visible { outline: 3px solid #14786b; outline-offset: 3px; }
+    #quote:not(:empty) { margin-top: 1.25rem; padding: 1rem; border-radius: .4rem; background: #eaf1ef; font-weight: 700; }
+    #error:not(:empty) { margin-top: 1rem; color: #9b2424; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Auto insurance quote</h1>
+    <p>Estimate a monthly premium using sample rates.</p>
+    <form novalidate>
+      <label for="age">Driver age</label>
+      <input id="age" name="age" type="number" min="18" max="85" step="1" required aria-describedby="error">
+      <label for="coverage">Coverage</label>
+      <select id="coverage" name="coverage">
+        <option value="liability">Liability</option>
+        <option value="comprehensive">Comprehensive</option>
+      </select>
+      <label for="claims">Claims in the last 3 years</label>
+      <select id="claims" name="claims">
+        <option value="0">0</option>
+        <option value="1">1</option>
+        <option value="2">2</option>
+      </select>
+      <button type="submit">Get quote</button>
+    </form>
+    <div id="error" role="alert"></div>
+    <div id="quote" role="status"></div>
+  </main>
+  <script>
+    const form = document.querySelector('form');
+    const { age, coverage, claims } = form.elements;
+    const error = document.querySelector('#error');
+    const quote = document.querySelector('#quote');
+    const baseRates = { liability: 65, comprehensive: 105 };
+    const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      error.textContent = '';
+      quote.textContent = '';
+
+      if (!age.validity.valid) {
+        age.setAttribute('aria-invalid', 'true');
+        error.textContent = 'Enter a whole-number age from 18 to 85.';
+        age.focus();
+        return;
+      }
+
+      age.removeAttribute('aria-invalid');
+      const youngDriverFee = age.valueAsNumber < 25 ? 30 : 0;
+      const monthlyPremium = baseRates[coverage.value] + youngDriverFee + 20 * Number(claims.value);
+      quote.textContent = `${currency.format(monthlyPremium)} per month`;
+    });
+  </script>
+</body>
+</html>

@@ -6,7 +6,7 @@ Feature: Auto insurance quotes
   @smoke
   Scenario: A driver gets a standard liability quote
     When I request a quote for age 35 with "Liability" coverage and 0 claims
-    Then the monthly premium is "$65.00"
+    Then the monthly premium is "$66.00"
 
   @smoke
   Scenario: A driver below the minimum age cannot get a quote

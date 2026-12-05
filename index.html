@@ -44,12 +44,13 @@
     <div id="error" role="alert"></div>
     <div id="quote" role="status"></div>
   </main>
-  <script>
+  <script type="module">
+    import { calculateMonthlyPremium } from '/quote.mjs';
+
     const form = document.querySelector('form');
     const { age, coverage, claims } = form.elements;
     const error = document.querySelector('#error');
     const quote = document.querySelector('#quote');
-    const baseRates = { liability: 65, comprehensive: 105 };
     const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
     form.addEventListener('submit', (event) => {
@@ -65,8 +66,7 @@
       }
 
       age.removeAttribute('aria-invalid');
-      const youngDriverFee = age.valueAsNumber < 25 ? 30 : 0;
-      const monthlyPremium = baseRates[coverage.value] + youngDriverFee + 20 * Number(claims.value);
+      const monthlyPremium = calculateMonthlyPremium(age.valueAsNumber, coverage.value, Number(claims.value));
       quote.textContent = `${currency.format(monthlyPremium)} per month`;
     });
   </script>

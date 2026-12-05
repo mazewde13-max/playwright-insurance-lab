@@ -86,7 +86,7 @@ To practice the failure workflow locally, temporarily change the first expected 
 
 ## Deploy with GitHub Actions
 
-A push to `main` runs smoke tests, publishes an image to private GHCR, and deploys that digest to staging. The workflow runs the full browser suite against staging through an SSH tunnel. To promote the tested image, open **Actions → Insurance CI/CD → Run workflow**, select `main`, and enter the numeric ID from the URL of a successful staging run. The promotion artifact is retained for 30 days.
+Lint, unit tests, integration tests, and the image build run in parallel. On `main`, staging waits for all four jobs, then the Playwright regression job tests the deployed image over SSH. Once regression passes, the approval job opens an issue assigned to `mazewde13-max`. Comment exactly `/approve` on that issue within 60 minutes to promote the same image digest to production. A new run on `main` cancels the previous run's pending approval.
 
 | Environment | Compose container | Server port | Local URL through SSH |
 | --- | --- | --- | --- |

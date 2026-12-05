@@ -3,23 +3,45 @@ name: Insurance CI/CD
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      staging_run:
-        description: Successful Insurance CI/CD staging run ID from main
-        type: string
-        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: insurance-ci-cd
-  cancel-in-progress: false
+  group: insurance-ci-cd-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  checks:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [Lint, Unit tests, Integration tests]
+        include:
+          - check: Lint
+            script: lint
+          - check: Unit tests
+            script: test:unit
+          - check: Integration tests
+            script: test:integration
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run "${{ matrix.script }}"
+
   build:
-    if: github.event_name == 'push'
+    name: Build image
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -30,26 +52,23 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:smoke
-      - name: Publish image to GHCR
+      - name: Build container
+        run: docker build -t "ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA" .
+      - name: Publish immutable image
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         id: image
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
           tag="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker build -t "$tag" .
           docker push "$tag"
           printf 'ref=%s\n' "$(docker image inspect --format '{{index .RepoDigests 0}}' "$tag")" >> "$GITHUB_OUTPUT"
 
   staging:
-    needs: build
+    name: Deploy to staging
+    needs: [checks, build]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     environment: staging
     permissions:
@@ -59,7 +78,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Deploy to staging and open the test tunnel
+      - name: Deploy and wait for health check
         env:
           IMAGE_REF: ${{ needs.build.outputs.image }}
           GHCR_TOKEN: ${{ github.token }}
@@ -70,13 +89,33 @@ jobs:
         run: |
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           bash .github/scripts/deploy.sh deploy staging
-          bash .github/scripts/deploy.sh tunnel staging
+
+  regression:
+    name: Playwright staging regression
+    needs: staging
+    runs-on: ubuntu-24.04
+    environment:
+      name: staging
+      deployment: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Open staging tunnel
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          bash .github/scripts/deploy.sh tunnel staging
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 5 http://127.0.0.1:5251/ --output /dev/null
       - name: Run full browser suite against staging
         run: npm test
         env:
@@ -89,54 +128,61 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 14
-      - name: Record the tested image
+
+  approval:
+    name: Required production approval
+    needs: [build, regression]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      issues: write
+    steps:
+      - name: Request approval from mazewde13-max
         env:
+          GH_TOKEN: ${{ github.token }}
           IMAGE_REF: ${{ needs.build.outputs.image }}
-        run: printf '%s\n' "$IMAGE_REF" > tested-image.txt
-      - uses: actions/upload-artifact@v7
-        with:
-          name: tested-image
-          path: tested-image.txt
-          retention-days: 30
+          APPROVER_ID: '357603363'
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          issue_url=$(gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "Approve insurance production deployment ($GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT)" \
+            --assignee mazewde13-max \
+            --body "Staging regression passed in $run_url for image $IMAGE_REF. @mazewde13-max, comment exactly /approve within 60 minutes to deploy this image. A newer run can cancel this request.")
+          issue_number=${issue_url##*/}
+          printf 'Approve at %s\n' "$issue_url" >> "$GITHUB_STEP_SUMMARY"
+
+          while true; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/issues/$issue_number" --jq '.state')
+            [[ "$state" == open ]] || { echo 'Approval issue was closed'; exit 1; }
+            approved=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$issue_number/comments" \
+              --jq ".[] | select(.user.id == $APPROVER_ID and .user.type == \"User\" and .body == \"/approve\") | .id")
+            if [[ -n "$approved" ]]; then
+              gh issue close "$issue_number" --repo "$GITHUB_REPOSITORY" --comment "Approval recorded for $run_url."
+              break
+            fi
+            sleep 30
+          done
 
   production:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    name: Deploy to production
+    needs: [build, approval]
     runs-on: ubuntu-24.04
     environment: prod
     permissions:
-      actions: read
       contents: read
       packages: read
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Verify successful staging run
+      - name: Deploy the approved staging image
         env:
-          GH_TOKEN: ${{ github.token }}
-          STAGING_RUN: ${{ inputs.staging_run }}
-        run: |
-          [[ "$STAGING_RUN" =~ ^[0-9]+$ ]]
-          workflow_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/insurance-ci-cd.yml" --jq '.id')
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$STAGING_RUN" |
-            jq -e --argjson workflow_id "$workflow_id" --arg repo "$GITHUB_REPOSITORY" '
-              .workflow_id == $workflow_id and .event == "push" and .head_branch == "main"
-              and .head_repository.full_name == $repo and .conclusion == "success"
-            '
-      - uses: actions/download-artifact@v7
-        with:
-          name: tested-image
-          path: promotion
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.staging_run }}
-      - name: Deploy the tested digest to production
-        env:
+          IMAGE_REF: ${{ needs.build.outputs.image }}
           GHCR_TOKEN: ${{ github.token }}
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           DEPLOY_USER: ${{ vars.DEPLOY_USER }}
           DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
         run: |
-          export IMAGE_REF="$(cat promotion/tested-image.txt)"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           bash .github/scripts/deploy.sh deploy prod

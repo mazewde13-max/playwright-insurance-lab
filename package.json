@@ -6,10 +6,16 @@
     "start": "node server.mjs",
     "test": "bddgen && playwright test",
     "test:smoke": "npm run test -- --grep @smoke",
-    "report": "playwright show-report"
+    "report": "playwright show-report",
+    "lint": "eslint server.mjs quote.mjs tests/*.mjs eslint.config.mjs",
+    "test:unit": "node --test tests/quote.test.mjs",
+    "test:integration": "node --test tests/http.test.mjs"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.1",
+    "eslint": "10.16.0",
+    "globals": "16.5.0",
     "playwright-bdd": "9.2.1"
   }
 }

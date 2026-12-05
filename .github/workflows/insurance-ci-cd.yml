@@ -1,0 +1,142 @@
+name: Insurance CI/CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      staging_run:
+        description: Successful Insurance CI/CD staging run ID from main
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: insurance-ci-cd
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:smoke
+      - name: Publish image to GHCR
+        id: image
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          tag="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build -t "$tag" .
+          docker push "$tag"
+          printf 'ref=%s\n' "$(docker image inspect --format '{{index .RepoDigests 0}}' "$tag")" >> "$GITHUB_OUTPUT"
+
+  staging:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: staging
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Deploy to staging and open the test tunnel
+        env:
+          IMAGE_REF: ${{ needs.build.outputs.image }}
+          GHCR_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          bash .github/scripts/deploy.sh deploy staging
+          bash .github/scripts/deploy.sh tunnel staging
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Run full browser suite against staging
+        run: npm test
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:5251
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: staging-playwright
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+      - name: Record the tested image
+        env:
+          IMAGE_REF: ${{ needs.build.outputs.image }}
+        run: printf '%s\n' "$IMAGE_REF" > tested-image.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tested-image
+          path: tested-image.txt
+          retention-days: 30
+
+  production:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: prod
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify successful staging run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_RUN: ${{ inputs.staging_run }}
+        run: |
+          [[ "$STAGING_RUN" =~ ^[0-9]+$ ]]
+          workflow_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/insurance-ci-cd.yml" --jq '.id')
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$STAGING_RUN" |
+            jq -e --argjson workflow_id "$workflow_id" --arg repo "$GITHUB_REPOSITORY" '
+              .workflow_id == $workflow_id and .event == "push" and .head_branch == "main"
+              and .head_repository.full_name == $repo and .conclusion == "success"
+            '
+      - uses: actions/download-artifact@v7
+        with:
+          name: tested-image
+          path: promotion
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.staging_run }}
+      - name: Deploy the tested digest to production
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          export IMAGE_REF="$(cat promotion/tested-image.txt)"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          bash .github/scripts/deploy.sh deploy prod

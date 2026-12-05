@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 
 const port = Number(process.env.PORT ?? 3000);
+const host = process.env.HOST ?? '127.0.0.1';
 const page = await readFile(new URL('./index.html', import.meta.url));
 
 createServer((request, response) => {
@@ -11,6 +12,6 @@ createServer((request, response) => {
     return;
   }
   response.writeHead(404).end();
-}).listen(port, '127.0.0.1', () => {
-  console.log(`Quote app listening at http://127.0.0.1:${port}`);
+}).listen(port, host, () => {
+  console.log(`Quote app listening at http://${host}:${port}`);
 });

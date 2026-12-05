@@ -83,3 +83,20 @@ npx.cmd playwright show-trace 'C:\path\to\playwright\test-results\<failed-test>\
 Run these commands separately because the report server stays open. The artifact includes the HTML report, JUnit XML, and any traces and screenshots captured for failed tests. [Playwright Trace Viewer](https://playwright.dev/docs/trace-viewer)
 
 To practice the failure workflow locally, temporarily change the first expected premium in `features/quote.feature` from `$65.00` to `$66.00`. Run `npm.cmd run test:smoke`, then open the report to inspect the failed assertion and its trace. Restore `$65.00` and rerun smoke to confirm the suite passes.
+
+## Deploy with GitHub Actions
+
+A push to `main` runs smoke tests, publishes an image to private GHCR, and deploys that digest to staging. The workflow runs the full browser suite against staging through an SSH tunnel. To promote the tested image, open **Actions → Insurance CI/CD → Run workflow**, select `main`, and enter the numeric ID from the URL of a successful staging run. The promotion artifact is retained for 30 days.
+
+| Environment | Compose container | Server port | Local URL through SSH |
+| --- | --- | --- | --- |
+| Staging | `insurance-lab-staging-app-1` | 5251 | http://localhost:5251/ |
+| Production | `insurance-lab-prod-app-1` | 5252 | http://localhost:5252/ |
+
+Both ports are bound to the server's loopback interface. Use the host and user from the matching GitHub environment and a local authorized SSH key. For example, to open production from PowerShell:
+
+```powershell
+ssh -NT -o ExitOnForwardFailure=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -i "$env:USERPROFILE\.ssh\cicd-demo-production" -L 127.0.0.1:5252:127.0.0.1:5252 DEPLOY_USER@DEPLOY_HOST
+```
+
+For staging, use port 5251 on both ends, the staging host and user, and the staging SSH key. Each GitHub environment supplies `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_KNOWN_HOSTS`, and the `DEPLOY_KEY` secret.

@@ -129,43 +129,9 @@ jobs:
             test-results/
           retention-days: 14
 
-  approval:
-    name: Required production approval
-    needs: [build, regression]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
-      issues: write
-    steps:
-      - name: Request approval from mazewde13-max
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IMAGE_REF: ${{ needs.build.outputs.image }}
-          APPROVER_ID: '357603363'
-        run: |
-          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          issue_url=$(gh issue create --repo "$GITHUB_REPOSITORY" \
-            --title "Approve insurance production deployment ($GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT)" \
-            --assignee mazewde13-max \
-            --body "Staging regression passed in $run_url for image $IMAGE_REF. @mazewde13-max, comment exactly /approve within 60 minutes to deploy this image. A newer run can cancel this request.")
-          issue_number=${issue_url##*/}
-          printf 'Approve at %s\n' "$issue_url" >> "$GITHUB_STEP_SUMMARY"
-
-          while true; do
-            state=$(gh api "repos/$GITHUB_REPOSITORY/issues/$issue_number" --jq '.state')
-            [[ "$state" == open ]] || { echo 'Approval issue was closed'; exit 1; }
-            approved=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$issue_number/comments" \
-              --jq ".[] | select(.user.id == $APPROVER_ID and .user.type == \"User\" and .body == \"/approve\") | .id")
-            if [[ -n "$approved" ]]; then
-              gh issue close "$issue_number" --repo "$GITHUB_REPOSITORY" --comment "Approval recorded for $run_url."
-              break
-            fi
-            sleep 30
-          done
-
   production:
     name: Deploy to production
-    needs: [build, approval]
+    needs: [build, regression]
     runs-on: ubuntu-24.04
     environment: prod
     permissions:

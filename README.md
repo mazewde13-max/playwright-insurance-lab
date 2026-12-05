@@ -86,7 +86,7 @@ To practice the failure workflow locally, temporarily change the first expected 
 
 ## Deploy with GitHub Actions
 
-Lint, unit tests, integration tests, and the image build run in parallel. On `main`, staging waits for all four jobs, then the Playwright regression job tests the deployed image over SSH. Once regression passes, the approval job opens an issue assigned to `mazewde13-max`. Comment exactly `/approve` on that issue within 60 minutes to promote the same image digest to production. A new run on `main` cancels the previous run's pending approval.
+Lint, unit tests, integration tests, and the image build run in parallel. On `main`, staging waits for all four jobs, then the Playwright regression job tests the deployed image over SSH. Once regression passes, the production job waits for the required reviewer configured in the GitHub `prod` environment. Open the workflow run and choose **Review deployments** to approve promotion of the same image digest to production.
 
 | Environment | Compose container | Server port | Local URL through SSH |
 | --- | --- | --- | --- |
